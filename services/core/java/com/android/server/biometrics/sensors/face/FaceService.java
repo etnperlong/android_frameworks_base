@@ -666,7 +666,7 @@ public class FaceService extends SystemService {
             final List<ServiceProvider> providers = new ArrayList<>();
             FaceSensorPropertiesInternal props = new FaceSensorPropertiesInternal(
                     SenseProvider.DEVICE_ID,
-                    SensorProperties.STRENGTH_STRONG,
+                    SensorProperties.STRENGTH_WEAK,
                     1, /** maxEnrollmentsPerUser **/
                     new ArrayList(),
                     FaceSensorProperties.TYPE_RGB,
