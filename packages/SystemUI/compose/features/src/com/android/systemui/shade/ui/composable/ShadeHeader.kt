@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +68,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
@@ -320,14 +322,20 @@ fun ContentScope.CollapsedShadeHeader(
                     Arrangement.spacedBy(ShadeHeader.Dimensions.StatusIconsEndSpacing),
                 modifier =
                     Modifier.padding(horizontal = horizontalPadding)
-                        .layoutId(ShadeHeader.LayoutId.StartContent),
+                        .layoutId(ShadeHeader.LayoutId.StartContent)
+                        // Baseline-aligned children stack from the top of the row; keep the
+                        // pair centered in the header like before.
+                        .wrapContentHeight(),
             ) {
+                // Align by baseline, not by center: a CJK date falls back to a font with a
+                // taller line box than the clock, which pushes its baseline down when centered.
                 Clock(
                     viewModel = viewModel,
                     onClick = viewModel::onClockClicked,
                     textColor = textColor,
                     modifier =
-                        Modifier.sysuiResTag("expanded_header_clock")
+                        Modifier.alignByBaseline()
+                            .sysuiResTag("expanded_header_clock")
                             .defaultMinSize(minHeight = 48.dp)
                             .wrapContentSize(Alignment.CenterStart),
                 )
@@ -336,7 +344,8 @@ fun ContentScope.CollapsedShadeHeader(
                     shorterDateText = viewModel.shorterDateText,
                     textColor = textColor,
                     modifier =
-                        Modifier.element(ShadeHeader.Elements.CollapsedContentStart)
+                        Modifier.alignByBaseline()
+                            .element(ShadeHeader.Elements.CollapsedContentStart)
                             .then(holdIdleWindowX()),
                 )
             }
@@ -559,6 +568,12 @@ fun ContentScope.OverlayShadeHeader(
             ShadeHeader.Values.QuickSettingsChipForeground,
         )
     val horizontalPadding = overlayHeaderHorizontalPadding()
+    // Baseline of the legacy clock view after its last layout, or -1 before that (or for the
+    // Compose clock). The FirstBaseline alignment line that the clock exports reaches this row
+    // through the shared element and the LookaheadScope, and on the notifications overlay it put
+    // the clock about 17 px below the date (dual shade, TB375FC). The view itself reported the
+    // right value, so the row reads it directly.
+    var clockBaseline by remember { mutableIntStateOf(-1) }
 
     // This layout assumes it is globally positioned at (0, 0) and is the same width as the screen.
     // Double-tap is the outer pointer input so it observes the gesture before a shade-panel swipe
@@ -587,16 +602,25 @@ fun ContentScope.OverlayShadeHeader(
                             },
                         ),
                 ) {
+                    // Baseline, not center: see CollapsedShadeHeader.
                     if (showClock) {
                         Clock(
                             viewModel = viewModel,
                             textColor = notificationsForeground,
+                            onBaselineChanged = { clockBaseline = it },
+                            // The clock sits at the top of its element, so its view baseline is
+                            // the element's baseline.
+                            modifier =
+                                Modifier.alignBy {
+                                    if (clockBaseline >= 0) clockBaseline else it[FirstBaseline]
+                                },
                         )
                     }
                     VariableDayDate(
                         longerDateText = viewModel.longerDateText,
                         shorterDateText = viewModel.shorterDateText,
                         textColor = notificationsForeground,
+                        modifier = Modifier.alignByBaseline(),
                     )
                 }
             }
@@ -789,6 +813,7 @@ private fun ContentScope.Clock(
     onClick: (() -> Unit)? = null,
     scale: Float = 1f,
     onUnscaledSizeChanged: ((width: Int, height: Int) -> Unit)? = null,
+    onBaselineChanged: ((Int) -> Unit)? = null,
 ) {
     val layoutDirection = LocalLayoutDirection.current
     // Shared with the date so the two can never drift apart in weight or size.
@@ -880,6 +905,7 @@ private fun ContentScope.Clock(
                     textColor = textColor,
                     onClick = null,
                     textStyle = textStyle,
+                    onBaselineChanged = onBaselineChanged,
                     modifier = clockModifier,
                 )
             }

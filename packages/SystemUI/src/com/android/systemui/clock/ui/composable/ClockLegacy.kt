@@ -21,10 +21,19 @@ import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.LastBaseline
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.TextStyle
@@ -48,6 +57,7 @@ fun ClockLegacy(
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     textStyle: TextStyle? = null,
+    onBaselineChanged: ((Int) -> Unit)? = null,
 ) {
     val intColor = remember(textColor) { textColor.toArgb() }
     val density = LocalDensity.current
@@ -89,6 +99,15 @@ fun ClockLegacy(
             }
         }
 
+    var clockView by remember {
+        mutableStateOf<com.android.systemui.statusbar.policy.Clock?>(null)
+    }
+    // The view's baseline changes outside Compose (async typeface, Clock#reloadDimens), and its
+    // requestLayout() only remeasures the main pass. Mirror the laid-out value into state so a
+    // change also invalidates the lookahead pass.
+    var clockBaseline by remember { mutableIntStateOf(-1) }
+    val currentOnBaselineChanged by rememberUpdatedState(onBaselineChanged)
+
     AndroidView(
         factory = { context ->
             val clock =
@@ -96,6 +115,11 @@ fun ClockLegacy(
                     ContextThemeWrapper(context, R.style.Theme_SystemUI_DesktopStatusBar),
                     null,
                 )
+            clockView = clock
+            clock.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                clockBaseline = v.baseline
+                currentOnBaselineChanged?.invoke(v.baseline)
+            }
             // Callers position the clock themselves. Status-bar padding would be magnified by
             // the quick settings header scale.
             clock.setShouldApplyPadding(false)
@@ -117,6 +141,24 @@ fun ClockLegacy(
             }
             letterSpacingEm?.let { view.letterSpacing = it }
         },
-        modifier = modifier.thenIf(onClick != null) { Modifier.clickable { onClick?.invoke() } },
+        modifier =
+            modifier
+                .thenIf(onClick != null) { Modifier.clickable { onClick?.invoke() } }
+                // Export the TextView baseline so callers can align the clock with Compose text
+                // by baseline. Before the view's first layout, read the just-measured view.
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val baseline =
+                        clockBaseline.takeIf { it >= 0 } ?: clockView?.baseline ?: -1
+                    // layout() takes Map<AlignmentLine, Int>; Map keys are invariant, so an
+                    // inferred Map<HorizontalAlignmentLine, Int> does not compile.
+                    val lines: Map<AlignmentLine, Int> =
+                        if (baseline >= 0) {
+                            mapOf(FirstBaseline to baseline, LastBaseline to baseline)
+                        } else {
+                            emptyMap()
+                        }
+                    layout(placeable.width, placeable.height, lines) { placeable.place(0, 0) }
+                },
     )
 }
